@@ -93,6 +93,8 @@ extern "C" fn init() {
    all(target_os = "linux", target_arch = "x86_64")
 ))]
 fn desktop() {
+   #[cfg(windows)]
+   set_app_user_model_id();
    logging();
    if env::var_os("SUNBIRD_GATE_ONLY").is_some() {
       match panic::catch_unwind(AssertUnwindSafe(phoenix_runtime_desktop::open_gate_only)) {
@@ -112,6 +114,35 @@ fn desktop() {
    let _ = std::thread::Builder::new()
       .name("sunbird-init".to_owned())
       .spawn(run);
+}
+
+/// Gives the Discord process the same taskbar identity as the Sunbird
+/// shortcuts (`crates/inject/src/shortcuts.rs` stamps the same string on
+/// them), so a pinned Sunbird icon and the running Discord window group
+/// under one taskbar button instead of two. Must run before Discord shows
+/// any UI, which holds here because the loader is queued onto the main
+/// thread before it resumes. Best effort: a failure only leaves the old
+/// two-icon behaviour, it never stops Discord from starting.
+#[cfg(windows)]
+fn set_app_user_model_id() {
+   use std::os::windows::ffi::OsStrExt as _;
+
+   #[link(name = "shell32")]
+   unsafe extern "system" {
+      fn SetCurrentProcessExplicitAppUserModelID(id: *const u16) -> i32;
+   }
+
+   let id: Vec<u16> = std::ffi::OsStr::new("Sunbird.DiscordPhoenix")
+      .encode_wide()
+      .chain([0])
+      .collect();
+   // SAFETY: `id` is NUL-terminated and outlives the call.
+   let result = unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
+   if result == 0 {
+      log::info!("taskbar: AppUserModelID is Sunbird.DiscordPhoenix");
+   } else {
+      log::warn!("taskbar: SetCurrentProcessExplicitAppUserModelID failed ({result:#x})");
+   }
 }
 
 fn run() {
